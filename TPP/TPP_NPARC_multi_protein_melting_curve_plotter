@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Created on Fri Oct 30 11:46:36 2026
+
+@author: Amy
+"""
+
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.font_manager import FontProperties
+
+# Global plot settings to make it editable in Illustrator
+
+plt.rcParams.update({
+    "font.family": "Arial",
+    "font.size": 8,
+    "axes.titlesize": 9,
+    "axes.labelsize": 9,
+    "xtick.labelsize": 7,
+    "ytick.labelsize": 7,
+    "axes.linewidth": 0.6,
+    "xtick.major.width": 0.6,
+    "ytick.major.width": 0.6,
+    "xtick.major.size": 2.5,
+    "ytick.major.size": 2.5,
+    "pdf.fonttype": 42,
+    "ps.fonttype": 42,
+    "svg.fonttype": "none"
+})
+
+# Inputs
+
+# Enter proteins in the order you want them displayed.
+# First four = top row; next four = bottom row.
+
+PROTEINS = [
+    ("P32469", "Dph5"),
+    ("P38626", "Cbr1"),
+    ("P53252", "Pil1"),
+    ("Q02201", "Osh6"),
+    ("Q92331", "Vps5"),
+    ("P32319", "Pep1"),
+    ("P40529", "Age2"),
+    ("P19524", "Myo2")
+]
+
+normalized_file = "Dph2KO_lysate_fractionated_TPP_revisedNorm_20260813.xlsx"
+model_metrics_file = "modelMetrics_revisedNorm_20260813.csv"
+
+output_file = "NPARC_representative_curves_2x4.pdf"
+
+# Overall figure dimensions (inches)
+FIG_WIDTH = 7.2
+FIG_HEIGHT = 4.3
+
+N_COLS = 4
+
+WT_COLOR = "#58595b"
+KO_COLOR = "#cf167c"
+
+TMT_CHANNELS = [
+    "TMT126",
+    "TMT127N",
+    "TMT127C",
+    "TMT128N",
+    "TMT128C",
+    "TMT129N",
+    "TMT129C",
+    "TMT130N",
+    "TMT130C",
+    "TMT131N",
+    "TMT131C"
+]
+
+TEMPERATURES = np.array([
+    37,
+    40.5,
+    43,
+    46.2,
+    49.8,
+    52,
+    53.9,
+    55.5,
+    58.1,
+    61.2,
+    64.9
+])
+
+REPLICATES = ["A", "B", "C", "D"]
+
+# Inputs
+
+if len(TEMPERATURES) != len(TMT_CHANNELS):
+    raise ValueError(
+        "Number of temperatures must match number of TMT channels."
+    )
+
+if len(PROTEINS) == 0:
+    raise ValueError("PROTEINS list is empty.")
+
+N_ROWS = int(np.ceil(len(PROTEINS) / N_COLS))
+
+# Load data
+
+data = pd.read_excel(normalized_file)
+metrics = pd.read_csv(model_metrics_file)
+
+metrics["modelType"] = metrics["modelType"].fillna("null")
+
+# Replicates
+
+def get_condition_matrix(row, condition):
+   
+    """
+    Returns a matrix:
+    replicates x temperatures
+    """
+
+    values = []
+
+    for rep in REPLICATES:
+        rep_values = []
+
+        for channel in TMT_CHANNELS:
+
+            col = f"norm_rel_fc_{channel}_{condition}_{rep}"
+
+            if col not in data.columns:
+                raise ValueError(f"Missing column: {col}")
+
+            rep_values.append(
+                pd.to_numeric(row[col], errors="coerce")
+            )
+
+        values.append(rep_values)
+
+    return np.array(values, dtype=float)
+
+
+def get_alt_model(protein_id, group):
+
+    result = metrics[
+        (metrics["id"] == protein_id) &
+        (metrics["modelType"] == "alternative") &
+        (metrics["group"] == group)
+    ]
+
+    if len(result) != 1:
+        raise ValueError(
+            f"Expected one alternative model for "
+            f"{protein_id}, {group}; found {len(result)}."
+        )
+
+    return result.iloc[0]
+
+
+def melting_curve(T, a, b, pl):
+
+    T = np.asarray(T, dtype=float)
+
+    return (
+        (1.0 - pl) /
+        (1.0 + np.exp(-(a / T - b)))
+        + pl
+    )
+
+
+def plot_protein(ax, protein_id, protein_name):
+    
+    """
+    Draw one protein's WT and dph2Δ melting curves in the supplied subplot.
+    """
+
+    protein_rows = data[data["Protein_ID"] == protein_id]
+
+    if len(protein_rows) != 1:
+        raise ValueError(
+            f"Expected one row for {protein_id}; "
+            f"found {len(protein_rows)}."
+        )
+
+    protein = protein_rows.iloc[0]
+
+    # Replicate data
+    wt_values = get_condition_matrix(protein, "WT")
+    ko_values = get_condition_matrix(protein, "Dph2KO")
+
+    # Mean +/- SD
+    wt_mean = np.nanmean(wt_values, axis=0)
+    wt_sd = np.nanstd(wt_values, axis=0, ddof=1)
+
+    ko_mean = np.nanmean(ko_values, axis=0)
+    ko_sd = np.nanstd(ko_values, axis=0, ddof=1)
+
+    # Model parameters
+    wt_fit = get_alt_model(protein_id, "WT")
+    ko_fit = get_alt_model(protein_id, "Dph2KO")
+
+    # Smooth fitted curves
+    x_fit = np.linspace(
+        min(TEMPERATURES),
+        max(TEMPERATURES),
+        500
+    )
+
+    wt_curve = melting_curve(
+        x_fit,
+        wt_fit["a"],
+        wt_fit["b"],
+        wt_fit["pl"]
+    )
+
+    ko_curve = melting_curve(
+        x_fit,
+        ko_fit["a"],
+        ko_fit["b"],
+        ko_fit["pl"]
+    )
+
+    # WT measurements
+    ax.errorbar(
+        TEMPERATURES,
+        wt_mean,
+        yerr=wt_sd,
+        fmt="o",
+        color=WT_COLOR,
+        ecolor=WT_COLOR,
+        markersize=2.8,
+        elinewidth=0.7,
+        capsize=1.8,
+        capthick=0.7,
+        zorder=3
+    )
+
+    # KO measurements
+    ax.errorbar(
+        TEMPERATURES,
+        ko_mean,
+        yerr=ko_sd,
+        fmt="o",
+        color=KO_COLOR,
+        ecolor=KO_COLOR,
+        markersize=2.8,
+        elinewidth=0.7,
+        capsize=1.8,
+        capthick=0.7,
+        zorder=3
+    )
+
+    # Fitted curves
+    ax.plot(
+        x_fit,
+        wt_curve,
+        color=WT_COLOR,
+        linewidth=1.3,
+        zorder=2
+    )
+
+    ax.plot(
+        x_fit,
+        ko_curve,
+        color=KO_COLOR,
+        linewidth=1.3,
+        zorder=2
+    )
+
+    # Panel title
+    ax.set_title(protein_name, pad=5)
+
+    # Shared scale 
+    ax.set_xlim(34, 66)
+    ax.set_xticks(np.arange(35, 66, 10))
+
+    ax.set_ylim(0, 1.02)
+    ax.set_yticks(np.arange(0, 1.01, 0.2))
+
+    # Grid
+    ax.grid(
+        True,
+        color="lightgray",
+        linestyle="-",
+        linewidth=0.4,
+        alpha=0.5
+    )
+
+    ax.set_axisbelow(True)
+
+
+# Multipanel figure
+
+fig, axes = plt.subplots(
+    N_ROWS,
+    N_COLS,
+    figsize=(FIG_WIDTH, FIG_HEIGHT),
+    sharex=True,
+    sharey=True,
+    squeeze=False
+)
+
+# Flatten so proteins fill left to right, then top to bottom
+axes_flat = axes.flatten()
+
+for ax, (protein_id, protein_name) in zip(axes_flat, PROTEINS):
+    plot_protein(ax, protein_id, protein_name)
+
+# Hide unused panels if the list has fewer than 8 proteins
+for ax in axes_flat[len(PROTEINS):]:
+    ax.set_visible(False)
+
+# Show x-axis tick labels on every panel
+for ax in axes_flat[:len(PROTEINS)]:
+    ax.tick_params(axis="x", labelbottom=True)
+
+
+fig.text(
+    0.5,
+    0.055,
+    "Temperature (°C)",
+    ha="center",
+    va="center",
+    fontsize=9
+)
+
+fig.text(
+    0.025,
+    0.5,
+    "Normalized soluble protein abundance",
+    ha="center",
+    va="center",
+    rotation="vertical",
+    fontsize=9
+)
+
+
+from matplotlib.lines import Line2D
+
+legend_handles = [
+    Line2D(
+        [0], [0],
+        color=WT_COLOR,
+        marker="o",
+        markersize=4,
+        linewidth=1.3,
+        label="WT"
+    ),
+    Line2D(
+        [0], [0],
+        color=KO_COLOR,
+        marker="o",
+        markersize=4,
+        linewidth=1.3,
+        label="dph2Δ"
+    )
+]
+
+legend = fig.legend(
+    handles=legend_handles,
+    loc="upper center",
+    bbox_to_anchor=(0.5, 1.01),
+    ncol=2,
+    frameon=False,
+    fontsize=8
+)
+
+legend.get_texts()[0].set_fontproperties(
+    FontProperties(family="Arial", style="normal")
+)
+
+legend.get_texts()[1].set_fontproperties(
+    FontProperties(family="Arial", style="italic")
+)
+
+
+fig.subplots_adjust(
+    left=0.11,
+    right=0.985,
+    bottom=0.14,
+    top=0.87,
+    wspace=0.25,
+    hspace=0.38
+)
+
+fig.savefig(
+    output_file,
+    format="pdf"
+)
+
+plt.close(fig)
+
+print(f"Saved: {output_file}")
