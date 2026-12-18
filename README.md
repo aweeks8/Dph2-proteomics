@@ -3,7 +3,7 @@ This repository contains data analysis and visualization scripts accompanying th
 
 The scripts were used to analyze proteomics data, assess data quality, and generate figures for the manuscript and supplementary information.
 
-GPT6.2 (OpenAI) was used to improve the scripts. The authors edited the improved code, added comments, and take full responsibility for its content.
+GPT6.2 (OpenAI) was used to improve the scripts. The authors wrote the original draft, edited the improved code, added comments, and take full responsibility for its content.
 
 ## Repository organization
 
